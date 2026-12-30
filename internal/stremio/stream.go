@@ -35,9 +35,8 @@ type streamResponse struct {
 // stream handles GET /stream/{type}/{id}.json — the discovery half. It
 // always responds 200 with a (possibly empty) stream list; failures are
 // logged and yield no streams so Stremio simply shows nothing.
-func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) stream(w http.ResponseWriter, r *http.Request, s Settings) {
 	ctx := r.Context()
-	s := h.settings()
 	typ := chi.URLParam(r, "type")
 	id := strings.TrimSuffix(chi.URLParam(r, "id"), ".json")
 	// chi returns the raw (still percent-encoded) path segment when it
@@ -71,6 +70,13 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	// (that network call was tripping the caller's fetch timeout, which
 	// canceled the request before any streams were returned).
 	owned := h.svc.OwnedForContent(ctx, q.Source, q.ID, q.Season, q.Episode)
+	if s.profile.ID != "" {
+		// A tracker name may have changed or been reused. Only a known
+		// source in this installation can suppress discovery.
+		owned = slices.DeleteFunc(owned, func(t store.Torrent) bool {
+			return !slices.Contains(s.profile.IndexerIDs, t.IndexerID)
+		})
+	}
 
 	var results []prowlarr.Result
 	if len(owned) > 0 {
@@ -145,7 +151,7 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	ready := make([]readyStream, 0, len(owned)+len(results))
 	for _, t := range owned {
 		p := progress[strings.ToLower(t.Hash)]
-		ready = append(ready, readyStream{h.toOwnedStreamItem(s.ExternalURL, q, t, p, live[strings.ToLower(t.Hash)].Size), p})
+		ready = append(ready, readyStream{h.toOwnedStreamItem(s, q, t, p, live[strings.ToLower(t.Hash)].Size), p})
 	}
 	fresh := make([]prowlarr.Result, 0, len(results))
 	for _, res := range results {
@@ -156,9 +162,15 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 		}
 		// Already downloaded (e.g. RSS-grabbed): render as a ready stream now
 		// and order it ahead of the fresh candidates below.
-		if tor, ok := cached[lh]; ok {
+		// Identical infohashes can carry different tracker metadata.
+		// Keep the selected result (without another source's live progress)
+		// unless this is the same source, or the original installation.
+		tor, ok := cached[lh]
+		if s.profile.ID != "" && (!ok || tor.IndexerID != res.IndexerID) {
+			delete(progress, lh)
+		} else if ok {
 			p := progress[lh]
-			ready = append(ready, readyStream{h.toOwnedStreamItem(s.ExternalURL, q, tor, p, live[lh].Size), p})
+			ready = append(ready, readyStream{h.toOwnedStreamItem(s, q, tor, p, live[lh].Size), p})
 			ownedHashes[lh] = struct{}{}
 			continue
 		}
@@ -171,13 +183,7 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 		items = append(items, r.item)
 	}
 	for _, res := range fresh {
-		// Stash any raw .torrent we already fetched (magnet-less
-		// releases) so the play handler can add it directly instead of a
-		// metadata-less magnet.
-		if len(res.TorrentFile) > 0 {
-			h.torrentFiles.put(res.InfoHash, res.TorrentFile)
-		}
-		items = append(items, h.toStreamItem(s.ExternalURL, q, res, progress[res.InfoHash]))
+		items = append(items, h.toStreamItem(s, q, res, progress[res.InfoHash]))
 	}
 	writeJSON(w, http.StatusOK, streamResponse{Streams: items})
 }
@@ -185,14 +191,37 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 // discoverySearch caches the combined discovery results so a cache hit
 // skips metadata lookups and all search branches, including empty fallbacks.
 // Filtering and live progress are applied by stream on every request.
-func (h *Handler) discoverySearch(ctx context.Context, q meta.Query, s Settings) ([]prowlarr.Result, error) {
-	_, _, categories := buildIDSearch(q, s.Prowlarr)
+func (h *Handler) discoverySearch(ctx context.Context, q meta.Query, settings Settings) ([]prowlarr.Result, error) {
+	_, _, categories := buildIDSearch(q, settings.Prowlarr)
 	if q.IsAnime() {
-		_, categories = buildAnimeSearch(q, "", s.Prowlarr)
+		_, categories = buildAnimeSearch(q, "", settings.Prowlarr)
 	}
 	identity := fmt.Sprintf("%s:%s:%d:%d:%d", q.Source, q.ID, q.Kind, q.Season, q.Episode)
-	key := searchCacheKey(s.Prowlarr.URL, identity, "discovery", categories, s.Prowlarr.IndexerIDs)
+	// The default installation can fall back to explicitly configured
+	// but unavailable IDs. Profiles must not reuse that discovery flight.
+	kind := "discovery"
+	if settings.profile.ID != "" {
+		kind = "profile-discovery"
+	}
+	key := searchCacheKey(settings.Prowlarr.URL, identity, kind, categories, settings.Prowlarr.IndexerIDs)
 	search := func(ctx context.Context) ([]prowlarr.Result, error) {
+		// Do this inside the search so even a slow indexer list respects
+		// quick_timeout. Never pass an empty selection (meaning "all") to
+		// SearchEach when the profile's indexers disappear or are disabled.
+		s := settings
+		if s.profile.ID != "" {
+			infos, err := h.cachedIndexers(ctx, h.prowlarr(s))
+			if err != nil {
+				return nil, err
+			}
+			ids := slices.DeleteFunc(enabledTorrentIDs(infos), func(id int) bool {
+				return !slices.Contains(s.profile.IndexerIDs, id)
+			})
+			if len(ids) == 0 {
+				return nil, nil
+			}
+			s.Prowlarr.IndexerIDs = ids
+		}
 		var results []prowlarr.Result
 		switch {
 		case q.IsAnime():
@@ -244,10 +273,10 @@ func (h *Handler) discoverySearch(ctx context.Context, q meta.Query, s Settings)
 
 		return results, nil
 	}
-	if s.Prowlarr.QuickTimeout > 0 {
-		return h.progressiveSearch(ctx, key, s, search)
+	if settings.Prowlarr.QuickTimeout > 0 {
+		return h.progressiveSearch(ctx, key, settings, search)
 	}
-	results, _, err := h.searchCache.do(key, s.Prowlarr.SearchCacheTTL, func() ([]prowlarr.Result, error) {
+	results, _, err := h.searchCache.do(key, settings.Prowlarr.SearchCacheTTL, func() ([]prowlarr.Result, error) {
 		return search(ctx)
 	})
 	return slices.Clone(results), err
@@ -593,18 +622,8 @@ func buildTextSearch(q meta.Query, title string, year int, p ProwlarrSettings) (
 // endpoint. The magnet and selector are encoded statelessly in the URL.
 // progress is the live download fraction (0..1) of an already-started
 // torrent, or 0 when not applicable.
-func (h *Handler) toStreamItem(externalURL string, q meta.Query, res prowlarr.Result, progress float64) streamItem {
-	base := strings.TrimSuffix(externalURL, "/")
-	v := url.Values{}
-	v.Set("magnet", res.MagnetURL)
-	// Persist the content identity through play so later stream requests
-	// can surface this torrent as already-owned (see stream handler).
-	setContentIdentity(v, q)
-	// Persist the indexer too, so cleanup can apply its seed time.
-	if res.Indexer != "" {
-		v.Set("ix", res.Indexer)
-	}
-	playURL := fmt.Sprintf("%s/stremio/play/%s?%s", base, res.InfoHash, v.Encode())
+func (h *Handler) toStreamItem(s Settings, q meta.Query, res prowlarr.Result, progress float64) streamItem {
+	playURL := h.playURL(s, q, res.InfoHash, res.MagnetURL, res.Indexer, res.IndexerID, res.TorrentFile)
 
 	// Surface the parsed resolution on the name's second line so Stremio's
 	// resolution badge and AIOStreams' grouping resolve cleanly.
@@ -665,17 +684,8 @@ func setContentIdentity(v url.Values, q meta.Query) {
 // already added for this content. It points at the same resolve-on-play
 // endpoint (reusing the stored magnet), and its title flags the download
 // state so it stands out above the Prowlarr fallback results.
-func (h *Handler) toOwnedStreamItem(externalURL string, q meta.Query, tor store.Torrent, progress float64, size int64) streamItem {
-	base := strings.TrimSuffix(externalURL, "/")
-	v := url.Values{}
-	v.Set("magnet", tor.Magnet)
-	setContentIdentity(v, q)
-	// Carry the already-recorded indexer back through so re-playing an
-	// owned torrent neither clears nor changes its attribution.
-	if tor.Indexer != "" {
-		v.Set("ix", tor.Indexer)
-	}
-	playURL := fmt.Sprintf("%s/stremio/play/%s?%s", base, tor.Hash, v.Encode())
+func (h *Handler) toOwnedStreamItem(s Settings, q meta.Query, tor store.Torrent, progress float64, size int64) streamItem {
+	playURL := h.playURL(s, q, tor.Hash, tor.Magnet, tor.Indexer, tor.IndexerID, nil)
 
 	status := "⬇ downloading"
 	switch {

@@ -2,6 +2,8 @@ package torrents
 
 import (
 	"context"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -95,5 +97,40 @@ func TestEnsureAddedEmptyIndexerDoesNotClear(t *testing.T) {
 	}
 	if stored.Indexer != "TorrentLeech" {
 		t.Errorf("stored indexer = %q, want it preserved", stored.Indexer)
+	}
+}
+
+func TestConcurrentAddsKeepOneSource(t *testing.T) {
+	svc, dc, db := newService(t)
+	var wg sync.WaitGroup
+	for _, sel := range []Selector{{Indexer: "ES", IndexerID: 1}, {Indexer: "FR", IndexerID: 3}} {
+		wg.Go(func() {
+			if _, err := svc.EnsureAdded(t.Context(), testMagnet(sel.Indexer), nil, sel); err != nil {
+				t.Errorf("add %s: %v", sel.Indexer, err)
+			}
+		})
+	}
+	wg.Wait()
+	tor, err := db.TorrentByHash(t.Context(), testHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls := strings.Join(dc.Calls(), "\n"); strings.Count(calls, "add magnet=") != 1 {
+		t.Errorf("expected one add: %s", calls)
+	}
+	want := map[int]string{1: "ES", 3: "FR"}[tor.IndexerID]
+	if want == "" || tor.Indexer != want || tor.Magnet != testMagnet(want) {
+		t.Fatalf("inconsistent source: %+v", tor)
+	}
+}
+
+func TestReaddUnknownSourceKeepsUnknownID(t *testing.T) {
+	svc, _, _ := newService(t)
+	if _, err := svc.EnsureAdded(t.Context(), testMagnet("Movie"), nil, Selector{Indexer: "Original"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.EnsureAdded(t.Context(), testMagnet("Movie"), nil, Selector{Indexer: "Original", IndexerID: 1})
+	if err != nil || got.IndexerID != 0 || got.Indexer != "Original" {
+		t.Fatalf("ambiguous re-add: %+v, %v", got, err)
 	}
 }

@@ -116,11 +116,7 @@ func run() error {
 				SearchCacheTTL:  c.Prowlarr.SearchCacheTTL,
 				QuickTimeout:    c.Prowlarr.QuickTimeout,
 			},
-			Addon: stremio.AddonSettings{
-				EnableMovies: c.Addon.EnableMovies,
-				EnableSeries: c.Addon.EnableSeries,
-				EnableAnime:  c.Addon.EnableAnime,
-			},
+			Addon: c.Addon,
 			Filters: prowlarr.Filters{
 				MinSeeders:   c.Filters.MinSeeders,
 				MinSizeBytes: c.Filters.MinSizeMB << 20,

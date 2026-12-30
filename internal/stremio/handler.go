@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/kipsilabs/seedstrem/internal/config"
 	"github.com/kipsilabs/seedstrem/internal/diskusage"
 	"github.com/kipsilabs/seedstrem/internal/meta"
 	"github.com/kipsilabs/seedstrem/internal/prowlarr"
@@ -45,12 +46,8 @@ type ProwlarrSettings struct {
 	QuickTimeout time.Duration
 }
 
-// AddonSettings toggles which content types the addon serves.
-type AddonSettings struct {
-	EnableMovies bool
-	EnableSeries bool
-	EnableAnime  bool
-}
+// AddonSettings includes the shared content toggles and any named profiles.
+type AddonSettings = config.Addon
 
 // DiskSettings configures the disk-usage gate that withholds new streams
 // once the download disk is too full. A zero MaxUsagePercent or empty Path
@@ -72,12 +69,19 @@ type Settings struct {
 	Filters     prowlarr.Filters
 	MaxResults  int
 	Disk        DiskSettings
+	profile     config.AddonProfile // zero for the original, unscoped installation
+}
+
+type metadataResolver interface {
+	Meta(context.Context, string, string) (meta.Info, error)
+	ResolveTMDbID(context.Context, string, string) (int, error)
+	AnimeTitle(context.Context, string, string) (string, error)
 }
 
 // Handler serves the Stremio addon endpoints.
 type Handler struct {
 	svc      *torrents.Service
-	meta     *meta.Client
+	meta     metadataResolver
 	settings func() Settings
 	version  string
 	logger   *slog.Logger
@@ -112,10 +116,12 @@ func New(svc *torrents.Service, m *meta.Client, settings func() Settings, versio
 func (h *Handler) Router() http.Handler {
 	r := chi.NewRouter()
 	r.Use(cors)
-	r.Get("/manifest.json", h.manifest)
-	r.Get("/stream/{type}/{id}", h.stream)
-	r.Get("/play/{infohash}", h.play)
-	r.Head("/play/{infohash}", h.play)
+	for _, prefix := range []string{"", "/{profile}"} {
+		r.Get(prefix+"/manifest.json", h.withSettings(h.manifest))
+		r.Get(prefix+"/stream/{type}/{id}", h.withSettings(h.stream))
+		r.Get(prefix+"/play/{infohash}", h.withSettings(h.play))
+		r.Head(prefix+"/play/{infohash}", h.withSettings(h.play))
+	}
 	return r
 }
 
@@ -132,8 +138,36 @@ func cors(next http.Handler) http.Handler {
 	})
 }
 
-func (h *Handler) manifest(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, BuildManifest(h.version, h.settings().Addon))
+// Resolve the installation from the path on every request. Override only
+// the request's settings copy, leaving global searches and RSS untouched.
+func (h *Handler) withSettings(next func(http.ResponseWriter, *http.Request, Settings)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s := h.settings()
+		id := chi.URLParam(r, "profile")
+		if id != "" {
+			for _, p := range s.Addon.Profiles {
+				if p.ID == id && len(p.IndexerIDs) > 0 {
+					s.profile = p
+					s.Prowlarr.IndexerIDs = p.IndexerIDs
+					break
+				}
+			}
+			if s.profile.ID == "" {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		next(w, r, s)
+	}
+}
+
+func (h *Handler) manifest(w http.ResponseWriter, _ *http.Request, s Settings) {
+	m := BuildManifest(h.version, s.Addon)
+	if s.profile.ID != "" {
+		m.ID += "." + s.profile.ID
+		m.Name = s.profile.Name
+	}
+	writeJSON(w, http.StatusOK, m)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

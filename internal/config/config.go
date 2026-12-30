@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"math/big"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -120,11 +122,42 @@ type Prowlarr struct {
 	QuickTimeout time.Duration `yaml:"quick_timeout"`
 }
 
-// Addon toggles which Stremio content types the addon serves.
+// AddonProfile defines a separate Stremio installation. Only ID determines
+// the manifest URL and add-on identity.
+type AddonProfile struct {
+	ID         string            `yaml:"id" json:"id"`
+	Name       string            `yaml:"name" json:"name"`
+	IndexerIDs profileIndexerIDs `yaml:"indexer_ids" json:"indexer_ids"`
+}
+
+// yaml.v3 silently truncates fractional values decoded into []int. A typo
+// like 1.5 must never select tracker 1.
+type profileIndexerIDs []int
+
+func (ids *profileIndexerIDs) UnmarshalYAML(n *yaml.Node) error {
+	var values []any
+	if err := n.Decode(&values); err != nil {
+		return err
+	}
+	*ids = make(profileIndexerIDs, len(values))
+	for i, v := range values {
+		id, ok := v.(int)
+		if !ok {
+			return fmt.Errorf("addon.profiles indexer_ids must be integers (line %d)", n.Line)
+		}
+		(*ids)[i] = id
+	}
+	return nil
+}
+
+var profileID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// Addon configures the Stremio manifests and their shared content types.
 type Addon struct {
-	EnableMovies bool `yaml:"enable_movies"`
-	EnableSeries bool `yaml:"enable_series"`
-	EnableAnime  bool `yaml:"enable_anime"`
+	EnableMovies bool           `yaml:"enable_movies"`
+	EnableSeries bool           `yaml:"enable_series"`
+	EnableAnime  bool           `yaml:"enable_anime"`
+	Profiles     []AddonProfile `yaml:"profiles,omitempty"`
 }
 
 // Filters constrains and ranks Prowlarr search results.
@@ -686,6 +719,29 @@ func (c Config) Validate() error {
 	// UI), so only the format is validated here — not presence.
 	if c.Prowlarr.URL != "" && !strings.HasPrefix(c.Prowlarr.URL, "http://") && !strings.HasPrefix(c.Prowlarr.URL, "https://") {
 		errs = append(errs, fmt.Errorf("prowlarr.url must start with http:// or https://, got %q", c.Prowlarr.URL))
+	}
+	profiles := make(map[string]bool)
+	for i, p := range c.Addon.Profiles {
+		if !profileID.MatchString(p.ID) || p.ID == "play" || p.ID == "stream" || p.ID == "manifest" {
+			errs = append(errs, fmt.Errorf("addon.profiles[%d].id is invalid or reserved: %q", i, p.ID))
+		}
+		if profiles[p.ID] {
+			errs = append(errs, fmt.Errorf("duplicate addon.profiles id %q", p.ID))
+		}
+		profiles[p.ID] = true
+		if strings.TrimSpace(p.Name) == "" {
+			errs = append(errs, fmt.Errorf("addon.profiles[%d].name must not be empty", i))
+		}
+		if len(p.IndexerIDs) == 0 {
+			errs = append(errs, fmt.Errorf("addon.profiles[%d].indexer_ids must not be empty", i))
+		}
+		seen := make(map[int]bool)
+		for _, id := range p.IndexerIDs {
+			if id <= 0 || id > math.MaxInt32 || seen[id] {
+				errs = append(errs, fmt.Errorf("addon.profiles[%d].indexer_ids contains invalid or duplicate ID %d", i, id))
+			}
+			seen[id] = true
+		}
 	}
 	if c.Meta.CinemetaURL != "" && !strings.HasPrefix(c.Meta.CinemetaURL, "http://") && !strings.HasPrefix(c.Meta.CinemetaURL, "https://") {
 		errs = append(errs, fmt.Errorf("meta.cinemeta_url must start with http:// or https://, got %q", c.Meta.CinemetaURL))

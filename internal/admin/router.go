@@ -153,9 +153,10 @@ type configDTO struct {
 		SearchTimeoutSeconds int `json:"search_timeout_seconds"`
 	} `json:"prowlarr"`
 	Addon struct {
-		EnableMovies bool `json:"enable_movies"`
-		EnableSeries bool `json:"enable_series"`
-		EnableAnime  bool `json:"enable_anime"`
+		EnableMovies bool                  `json:"enable_movies"`
+		EnableSeries bool                  `json:"enable_series"`
+		EnableAnime  bool                  `json:"enable_anime"`
+		Profiles     []config.AddonProfile `json:"profiles"`
 	} `json:"addon"`
 	Filters struct {
 		MinSeeders int   `json:"min_seeders"`
@@ -247,6 +248,10 @@ func toDTO(cfg config.Config) configDTO {
 	dto.Addon.EnableMovies = cfg.Addon.EnableMovies
 	dto.Addon.EnableSeries = cfg.Addon.EnableSeries
 	dto.Addon.EnableAnime = cfg.Addon.EnableAnime
+	dto.Addon.Profiles = cfg.Addon.Profiles
+	if dto.Addon.Profiles == nil {
+		dto.Addon.Profiles = []config.AddonProfile{}
+	}
 	dto.Filters.MinSeeders = cfg.Filters.MinSeeders
 	dto.Filters.MinSizeMB = cfg.Filters.MinSizeMB
 	dto.Filters.MaxSizeMB = cfg.Filters.MaxSizeMB
@@ -386,6 +391,10 @@ func (dto configDTO) apply(cfg config.Config) config.Config {
 	cfg.Addon.EnableMovies = dto.Addon.EnableMovies
 	cfg.Addon.EnableSeries = dto.Addon.EnableSeries
 	cfg.Addon.EnableAnime = dto.Addon.EnableAnime
+	// Older clients omit profiles. An explicit [] removes the last one.
+	if dto.Addon.Profiles != nil {
+		cfg.Addon.Profiles = dto.Addon.Profiles
+	}
 	cfg.Filters.MinSeeders = dto.Filters.MinSeeders
 	cfg.Filters.MinSizeMB = dto.Filters.MinSizeMB
 	cfg.Filters.MaxSizeMB = dto.Filters.MaxSizeMB
@@ -643,10 +652,16 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	base := strings.TrimSuffix(cfg.Server.ExternalURL, "/") + "/stremio"
+	profiles := make([]map[string]string, 0, len(cfg.Addon.Profiles))
+	for _, p := range cfg.Addon.Profiles {
+		profiles = append(profiles, map[string]string{"id": p.ID, "name": p.Name, "manifest_url": base + "/" + p.ID + "/manifest.json"})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"profiles":     profiles,
 		"version":      h.version,
 		"external_url": cfg.Server.ExternalURL,
-		"manifest_url": strings.TrimSuffix(cfg.Server.ExternalURL, "/") + "/stremio/manifest.json",
+		"manifest_url": base + "/manifest.json",
 		// "qbittorrent" is kept one release for older UIs; "downloader"
 		// is the same connection status plus the backend type.
 		"qbittorrent":    qbStatus,
@@ -846,7 +861,7 @@ func (h *Handler) prowlarrIndexers(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]item, 0, len(indexers))
 	for _, ix := range indexers {
-		if !ix.Enable {
+		if !ix.Enable || ix.ID <= 0 || (ix.Protocol != "" && ix.Protocol != "torrent") {
 			continue
 		}
 		out = append(out, item{ID: ix.ID, Name: ix.Name})

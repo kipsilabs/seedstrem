@@ -136,3 +136,39 @@ func TestSetTorrentIndexer(t *testing.T) {
 		t.Errorf("set indexer on missing row = %v, want ErrNotFound", err)
 	}
 }
+
+func TestUpgradeTorrentIndexerID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upgrade.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Recreate a pre-0008 database containing an attributed download.
+	if _, err = db.db.Exec(`
+ ALTER TABLE torrents DROP COLUMN indexer_id;
+ DELETE FROM schema_migrations WHERE version='migrations/0008_torrent_indexer_id.sql';
+ INSERT INTO torrents(id,hash,phase,added_at,indexer) VALUES('legacy','abc','added',1,'ES1');
+ `); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	old, err := db.TorrentByHash(t.Context(), "abc")
+	if err != nil || old.Indexer != "ES1" || old.IndexerID != 0 {
+		t.Fatalf("upgraded: %+v, %v", old, err)
+	}
+	tor := Torrent{ID: "new", Hash: "def", Phase: PhaseAdded, Indexer: "FR3", IndexerID: 3}
+	if err = db.InsertTorrent(t.Context(), tor); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.TorrentByID(t.Context(), tor.ID)
+	if err != nil || got.IndexerID != 3 || got.Indexer != "FR3" {
+		t.Fatalf("new torrent: %+v, %v", got, err)
+	}
+}

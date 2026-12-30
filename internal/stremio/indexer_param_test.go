@@ -28,7 +28,7 @@ func TestStreamItemPlayURLCarriesIndexer(t *testing.T) {
 		Title: "The Matrix 1999 1080p", InfoHash: testHash,
 		MagnetURL: testMagnet(), Indexer: "TorrentLeech",
 	}
-	item := h.toStreamItem("http://x", movieQuery(), res, 0)
+	item := h.toStreamItem(Settings{ExternalURL: "http://x"}, movieQuery(), res, 0)
 	if got := playURLIndexer(t, item.URL); got != "TorrentLeech" {
 		t.Errorf("play url ix = %q, want %q (url: %s)", got, "TorrentLeech", item.URL)
 	}
@@ -41,7 +41,7 @@ func TestStreamItemPlayURLEncodesIndexerWithSpaces(t *testing.T) {
 		Title: "The Matrix 1999 1080p", InfoHash: testHash,
 		MagnetURL: testMagnet(), Indexer: "Some Private Tracker",
 	}
-	item := h.toStreamItem("http://x", movieQuery(), res, 0)
+	item := h.toStreamItem(Settings{ExternalURL: "http://x"}, movieQuery(), res, 0)
 	if got := playURLIndexer(t, item.URL); got != "Some Private Tracker" {
 		t.Errorf("play url ix = %q, want the name round-tripped (url: %s)", got, item.URL)
 	}
@@ -50,7 +50,7 @@ func TestStreamItemPlayURLEncodesIndexerWithSpaces(t *testing.T) {
 func TestStreamItemWithoutIndexerOmitsParam(t *testing.T) {
 	h := &Handler{}
 	res := prowlarr.Result{Title: "The Matrix 1999", InfoHash: testHash, MagnetURL: testMagnet()}
-	item := h.toStreamItem("http://x", movieQuery(), res, 0)
+	item := h.toStreamItem(Settings{ExternalURL: "http://x"}, movieQuery(), res, 0)
 	if got := playURLIndexer(t, item.URL); got != "" {
 		t.Errorf("play url ix = %q, want empty (url: %s)", got, item.URL)
 	}
@@ -61,7 +61,7 @@ func TestStreamItemWithoutIndexerOmitsParam(t *testing.T) {
 func TestOwnedStreamItemPlayURLCarriesStoredIndexer(t *testing.T) {
 	h := &Handler{}
 	tor := store.Torrent{Hash: testHash, Magnet: testMagnet(), Indexer: "TorrentLeech"}
-	item := h.toOwnedStreamItem("http://x", movieQuery(), tor, 1, 0)
+	item := h.toOwnedStreamItem(Settings{ExternalURL: "http://x"}, movieQuery(), tor, 1, 0)
 	if got := playURLIndexer(t, item.URL); got != "TorrentLeech" {
 		t.Errorf("owned play url ix = %q, want %q (url: %s)", got, "TorrentLeech", item.URL)
 	}
@@ -70,7 +70,7 @@ func TestOwnedStreamItemPlayURLCarriesStoredIndexer(t *testing.T) {
 func TestOwnedStreamItemWithoutIndexerOmitsParam(t *testing.T) {
 	h := &Handler{}
 	tor := store.Torrent{Hash: testHash, Magnet: testMagnet()}
-	item := h.toOwnedStreamItem("http://x", movieQuery(), tor, 1, 0)
+	item := h.toOwnedStreamItem(Settings{ExternalURL: "http://x"}, movieQuery(), tor, 1, 0)
 	if got := playURLIndexer(t, item.URL); got != "" {
 		t.Errorf("owned play url ix = %q, want empty (url: %s)", got, item.URL)
 	}

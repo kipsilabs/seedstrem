@@ -233,10 +233,14 @@ func (f *fakeSearcher) SearchEach(_ context.Context, query, searchType string, c
 	return f.results, f.err
 }
 
-type fakeAdder struct{ added []string }
+type fakeAdder struct {
+	added     []string
+	selectors []torrents.Selector
+}
 
-func (f *fakeAdder) EnsureAdded(_ context.Context, magnet string, _ []byte, _ torrents.Selector) (store.Torrent, error) {
+func (f *fakeAdder) EnsureAdded(_ context.Context, magnet string, _ []byte, sel torrents.Selector) (store.Torrent, error) {
 	f.added = append(f.added, magnet)
+	f.selectors = append(f.selectors, sel)
 	return store.Torrent{}, nil
 }
 
@@ -309,6 +313,8 @@ func TestPollGrabsSelectedReleases(t *testing.T) {
 	search := &fakeSearcher{results: []prowlarr.Result{
 		res("aaa", 5, 1<<30, false), res("bbb", 50, 1<<30, false), res("ccc", 1, 1<<30, false),
 	}}
+	search.results[1].Indexer = "ES1"
+	search.results[1].IndexerID = 1
 	add := &fakeAdder{}
 	own := &fakeOwner{}
 	g := newGrabber(t, s, search, add, own)
@@ -321,6 +327,9 @@ func TestPollGrabsSelectedReleases(t *testing.T) {
 	}
 	if len(add.added) != 2 {
 		t.Fatalf("added %d; want 2 (%v)", len(add.added), add.added)
+	}
+	if got := add.selectors[0]; got.Indexer != "ES1" || got.IndexerID != 1 {
+		t.Fatalf("RSS source lost: %+v", got)
 	}
 }
 

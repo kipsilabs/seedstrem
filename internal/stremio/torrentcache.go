@@ -19,8 +19,8 @@ type torrentFileEntry struct {
 	at  time.Time
 }
 
-// torrentFileCache is a small, bounded, TTL cache mapping a torrent
-// infohash to its raw .torrent bytes. It bridges the stateless
+// torrentFileCache is a small, bounded, TTL cache mapping a play
+// signature to its raw .torrent bytes. It bridges the stateless
 // stream→play flow: the .torrent fetched while building the stream list
 // (see prowlarr magnet-less resolution) is stashed here so the play
 // handler can add it directly to qBittorrent instead of a metadata-less
@@ -38,9 +38,9 @@ func newTorrentFileCache() *torrentFileCache {
 	}
 }
 
-// put stores raw bytes for hash. No-op for an empty hash or nil bytes.
-func (c *torrentFileCache) put(hash string, raw []byte) {
-	if hash == "" || len(raw) == 0 {
+// put stores raw bytes for a release. No-op for an empty key or nil bytes.
+func (c *torrentFileCache) put(key string, raw []byte) {
+	if key == "" || len(raw) == 0 {
 		return
 	}
 	c.mu.Lock()
@@ -49,20 +49,20 @@ func (c *torrentFileCache) put(hash string, raw []byte) {
 	if len(c.entries) >= torrentFileCacheMax {
 		c.evictOldestLocked()
 	}
-	c.entries[hash] = torrentFileEntry{raw: raw, at: c.now()}
+	c.entries[key] = torrentFileEntry{raw: raw, at: c.now()}
 }
 
-// get returns the cached bytes for hash, or nil if absent/expired. The
+// get returns the cached bytes for key, or nil if absent/expired. The
 // entry is left in place so a retried resolve still finds it.
-func (c *torrentFileCache) get(hash string) []byte {
+func (c *torrentFileCache) get(key string) []byte {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	e, ok := c.entries[hash]
+	e, ok := c.entries[key]
 	if !ok {
 		return nil
 	}
 	if c.now().Sub(e.at) > torrentFileCacheTTL {
-		delete(c.entries, hash)
+		delete(c.entries, key)
 		return nil
 	}
 	return e.raw
@@ -77,14 +77,14 @@ func (c *torrentFileCache) evictExpiredLocked() {
 }
 
 func (c *torrentFileCache) evictOldestLocked() {
-	var oldestHash string
+	var oldestKey string
 	var oldestAt time.Time
 	for h, e := range c.entries {
-		if oldestHash == "" || e.at.Before(oldestAt) {
-			oldestHash, oldestAt = h, e.at
+		if oldestKey == "" || e.at.Before(oldestAt) {
+			oldestKey, oldestAt = h, e.at
 		}
 	}
-	if oldestHash != "" {
-		delete(c.entries, oldestHash)
+	if oldestKey != "" {
+		delete(c.entries, oldestKey)
 	}
 }

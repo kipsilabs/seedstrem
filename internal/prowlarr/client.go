@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +38,7 @@ type Result struct {
 	Seeders     int
 	Categories  []int
 	Indexer     string
+	IndexerID   int
 	// Freeleech is true when downloading the release does not count
 	// against the user's ratio (indexer freeleech flag or a zero
 	// download-volume factor). Preferred during ranking.
@@ -75,6 +77,7 @@ type apiResult struct {
 	Seeders     int             `json:"seeders"`
 	Protocol    string          `json:"protocol"`
 	Indexer     string          `json:"indexer"`
+	IndexerID   int             `json:"indexerId"`
 	Categories  json.RawMessage `json:"categories"`
 	// IndexerFlags carries per-release flags like "freeleech".
 	IndexerFlags []string `json:"indexerFlags"`
@@ -151,6 +154,15 @@ func (c *Client) Search(ctx context.Context, query, searchType string, categorie
 		return nil, fmt.Errorf("prowlarr: decode response: %w", err)
 	}
 
+	// SearchEach sends exactly one indexer per request. Some Prowlarr
+	// responses omit indexerId. Attribute those here, before fetching any
+	// .torrent or publishing partial results, and reject conflicting IDs.
+	if len(indexerIDs) == 1 {
+		raw = slices.DeleteFunc(raw, func(r apiResult) bool { return r.IndexerID != 0 && r.IndexerID != indexerIDs[0] })
+		for i := range raw {
+			raw[i].IndexerID = indexerIDs[0]
+		}
+	}
 	return c.resolveTorrents(ctx, raw), nil
 }
 
@@ -441,6 +453,7 @@ func normalize(r apiResult) Result {
 		Size:       r.Size,
 		Seeders:    r.Seeders,
 		Indexer:    r.Indexer,
+		IndexerID:  r.IndexerID,
 		Categories: parseCategories(r.Categories),
 		Freeleech:  isFreeleech(r),
 	}
