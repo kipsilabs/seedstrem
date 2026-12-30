@@ -56,6 +56,12 @@ export interface IndexerSeedTime {
   seed_time_hours: number;
 }
 
+export interface AddonProfile {
+  id: string;
+  name: string;
+  indexer_ids: number[];
+}
+
 export interface Config {
   server: {
     listen: string;
@@ -91,6 +97,7 @@ export interface Config {
     enable_movies: boolean;
     enable_series: boolean;
     enable_anime: boolean;
+    profiles: AddonProfile[];
   };
   filters: {
     min_seeders: number;
@@ -147,6 +154,7 @@ export interface Status {
   version: string;
   external_url: string;
   manifest_url: string;
+  profiles?: { id: string; name: string; manifest_url: string }[];
   qbittorrent: { connected: boolean; version?: string; error?: string };
   downloader: { type: string; connected: boolean; version?: string; error?: string };
   torrents: Record<string, number>;

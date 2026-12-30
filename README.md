@@ -22,7 +22,8 @@ fetched when you press play. Seeding stays entirely in the client.
 ## Features
 
 - Stremio addon for movies, TV, and anime (each toggleable)
-- Searches all your Prowlarr indexers, with de-dup and seeder/size/quality filters
+- Searches your Prowlarr indexers, with de-dup and seeder/size/quality filters
+- Optional [manifest profiles](#manifest-profiles) for separate sets of indexers
 - Stream-while-downloading with full Range/seek support
 - qBittorrent (WebUI API) or Deluge 2 (daemon RPC) as the download client
 - Fast in-stream seeking on Deluge via the bundled
@@ -61,9 +62,52 @@ respectively; adjust **Settings → Path mappings** if you change that.
 
 ## Configuration
 
-See [config.example.yaml](config.example.yaml). Every key has a
-`SEEDSTREM_*` env override. Config changes made in the web UI are saved and
-applied live (no restart needed, except for `listen`).
+See [config.example.yaml](config.example.yaml) for settings and
+`SEEDSTREM_*` environment overrides. Changes in the web UI apply live
+except for settings marked as requiring a restart.
+
+### Manifest profiles
+
+In **Settings → Manifest profiles**, load your Prowlarr indexers, add a
+profile for each installation, select its indexers and save. Use **Copy**
+or **Install in Stremio** on the **Dashboard** for each add-on you want.
+All installations share the same Prowlarr connection, download client,
+database and storage.
+
+You can also configure profiles in YAML. For example, if your Spanish
+trackers have IDs 1 and 2 and your French trackers have IDs 3 and 4,
+use the following configuration.
+
+```yaml
+addon:
+  profiles:
+    - id: es
+      name: Seedstrem ES
+      indexer_ids: [1, 2]
+    - id: fr
+      name: Seedstrem FR
+      indexer_ids: [3, 4]
+```
+
+This adds `/stremio/es/manifest.json` and `/stremio/fr/manifest.json`.
+Stremio requests streams at `/stremio/{id}/stream/{type}/{content}.json`.
+Each ID determines both the URL and the Stremio add-on ID. Use 1–64
+lowercase letters, digits, hyphens or underscores, starting with a letter
+or digit. IDs must be unique. `stream`, `play` and `manifest` are reserved.
+Keep the ID unchanged when renaming an add-on or editing its indexers.
+Selections saved in Settings apply on the next request without restarting
+or reinstalling. Deleting a profile stops serving its URLs.
+
+Each profile needs a nonempty list of unique positive indexer IDs. Profiles
+can overlap. The original `/stremio/manifest.json` and RSS still use
+`prowlarr.indexer_ids` (empty means all enabled indexers).
+
+For a movie or episode already downloaded from indexer 1, ES offers
+instant playback while FR still searches 3 and 4. A tracker rename keeps
+the numeric match. Older downloads without a recorded indexer ID remain
+available in the original add-on. Named profiles still search for them.
+If both trackers return the same infohash, playback reuses the download
+and preserves its original tracker for seeding.
 
 ## Development
 

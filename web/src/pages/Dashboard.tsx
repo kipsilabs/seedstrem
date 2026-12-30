@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { api, Torrent } from "../api";
+import { installLink } from "../lib/profiles";
 import { formatBytes, formatSpeed } from "../lib/format";
 import { DASHBOARD_STATUSES } from "../lib/status";
 import { usePolling } from "../lib/usePolling";
@@ -40,9 +41,9 @@ export function Dashboard() {
     );
   }
 
-  async function copyManifest() {
+  async function copyManifest(url: string) {
     try {
-      await navigator.clipboard.writeText(status!.manifest_url);
+      await navigator.clipboard.writeText(url);
       toast.info("Manifest URL copied");
     } catch {
       toast.error("Couldn't copy to clipboard");
@@ -51,8 +52,10 @@ export function Dashboard() {
 
   const externalHostMismatch =
     new URL(status.external_url).host !== window.location.host;
-  // stremio:// deep link installs the addon directly in the Stremio app.
-  const stremioDeepLink = status.manifest_url.replace(/^https?:\/\//, "stremio://");
+  const manifests = [
+    { id: "", name: "Default", manifest_url: status.manifest_url },
+    ...(status.profiles ?? []),
+  ];
   // Older backends only report the qbittorrent key.
   const downloaderStatus = status.downloader ?? status.qbittorrent;
   const downloaderName = status.downloader?.type === "deluge" ? "Deluge" : "qBittorrent";
@@ -105,7 +108,7 @@ export function Dashboard() {
         <div className="alert alert-warning items-start">
           <Icon name="alert" className="mt-0.5" />
           <span className="text-sm">
-            The external URL <code className="font-mono">{status.external_url}</code>{" "}
+            The external URL <code className="wrap-anywhere font-mono">{status.external_url}</code>{" "}
             doesn&rsquo;t match the address you&rsquo;re browsing from. Players may not reach
             the stream links it generates. Check the Server section in Settings.
           </span>
@@ -143,31 +146,43 @@ export function Dashboard() {
             <Icon name="play" />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-bold tracking-brand">Stremio addon</h2>
+            <h2 className="text-lg font-bold tracking-brand">
+              {manifests.length > 1 ? "Stremio add-ons" : "Stremio addon"}
+            </h2>
             <p className="mt-1 max-w-prose text-sm opacity-70">
-              Install this addon in Stremio, then search for a movie or show. seedstrem finds
-              torrents through Prowlarr and streams them via {downloaderName}.
+              {manifests.length > 1
+                ? "Install any combination of these add-ons in Stremio. Each searches its own indexers."
+                : `Install this addon in Stremio, then search for a movie or show. seedstrem finds torrents through Prowlarr and streams them via ${downloaderName}.`}
             </p>
           </div>
         </div>
-        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
-          <input
-            readOnly
-            aria-label="Manifest URL"
-            className="input input-bordered flex-1 font-mono text-sm"
-            value={status.manifest_url}
-            onFocus={(e) => e.currentTarget.select()}
-          />
-          <div className="flex gap-2">
-            <button className="btn flex-1 sm:flex-none" onClick={copyManifest}>
-              <Icon name="copy" size={16} />
-              Copy
-            </button>
-            <a className="btn btn-primary flex-1 sm:flex-none" href={stremioDeepLink}>
-              Install in Stremio
-            </a>
+        {manifests.map(({ id, name, manifest_url }) => (
+          <div key={id} role="group" aria-label={name} className="mt-4">
+            {manifests.length > 1 && <h3 className="mb-2 wrap-anywhere font-semibold">{name}</h3>}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <textarea
+                readOnly
+                rows={1}
+                aria-label={id ? `${name} manifest URL` : "Manifest URL"}
+                className="textarea min-h-10 w-full min-w-0 field-sizing-content resize-none wrap-anywhere font-mono text-sm sm:flex-1"
+                value={manifest_url}
+                onFocus={(e) => e.currentTarget.select()}
+              />
+              <div className="flex flex-wrap gap-2">
+                <button className="btn flex-1 sm:flex-none" onClick={() => copyManifest(manifest_url)}>
+                  <Icon name="copy" size={16} />
+                  Copy
+                </button>
+                <a
+                  className="btn btn-primary flex-1 whitespace-nowrap sm:flex-none"
+                  href={installLink(manifest_url)}
+                >
+                  Install in Stremio
+                </a>
+              </div>
+            </div>
           </div>
-        </div>
+        ))}
       </div>
     </div>
   );

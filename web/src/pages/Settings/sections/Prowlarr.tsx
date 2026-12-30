@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { api, ProwlarrIndexer } from "../../../api";
+import { IndexerList, IndexerPicker } from "../Indexers";
+import { api } from "../../../api";
 import { SectionProps } from "../types";
 import { SectionCard, TextField, NumberField } from "../fields";
 
@@ -13,8 +14,6 @@ function parseCategories(s: string): number[] {
 
 export function Prowlarr({ config, update }: SectionProps) {
   const [prowlarrTest, setProwlarrTest] = useState("");
-  const [indexers, setIndexers] = useState<ProwlarrIndexer[] | null>(null);
-  const [indexersMsg, setIndexersMsg] = useState("");
 
   async function testProwlarr() {
     setProwlarrTest("…");
@@ -25,29 +24,6 @@ export function Prowlarr({ config, update }: SectionProps) {
       setProwlarrTest(`✗ ${(err as Error).message}`);
     }
   }
-
-  async function loadIndexers() {
-    setIndexersMsg("…");
-    try {
-      const res = await api.listProwlarrIndexers(config.prowlarr.url, config.prowlarr.api_key);
-      if (res.ok && res.indexers) {
-        setIndexers(res.indexers);
-        setIndexersMsg(res.indexers.length ? "" : "No indexers found");
-      } else {
-        setIndexersMsg(`✗ ${res.error ?? "failed"}`);
-      }
-    } catch (err) {
-      setIndexersMsg(`✗ ${(err as Error).message}`);
-    }
-  }
-
-  const toggleIndexer = (id: number, checked: boolean) =>
-    update((c) => {
-      const set = new Set(c.prowlarr.indexer_ids);
-      if (checked) set.add(id);
-      else set.delete(id);
-      c.prowlarr.indexer_ids = [...set].sort((a, b) => a - b);
-    });
 
   return (
     <SectionCard
@@ -96,29 +72,17 @@ export function Prowlarr({ config, update }: SectionProps) {
       <div className="flex flex-col gap-1">
         <span className="label-text">Search indexers</span>
         <p className="mt-1 text-sm opacity-70">
-          Restrict searches to specific indexers. Leave all unchecked to search every indexer.
+          Choose indexers for the default add-on and RSS. Leave all unchecked to search every enabled indexer.
         </p>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button type="button" className="btn btn-outline btn-sm" onClick={loadIndexers}>
-            Load indexers
-          </button>
-          {indexersMsg && <span className="text-sm">{indexersMsg}</span>}
-        </div>
-        {indexers && indexers.length > 0 && (
-          <div className="mt-3 grid grid-cols-2 gap-1 sm:grid-cols-3">
-            {indexers.map((ix) => (
-              <label key={ix.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  className="checkbox checkbox-sm"
-                  checked={(config.prowlarr.indexer_ids ?? []).includes(ix.id)}
-                  onChange={(e) => toggleIndexer(ix.id, e.target.checked)}
-                />
-                <span className="label-text">{ix.name}</span>
-              </label>
-            ))}
-          </div>
-        )}
+        <IndexerList prowlarr={config.prowlarr}>
+          {(indexers) => (
+            <IndexerPicker
+              indexers={indexers}
+              selected={config.prowlarr.indexer_ids}
+              onChange={(ids) => update((c) => (c.prowlarr.indexer_ids = ids))}
+            />
+          )}
+        </IndexerList>
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
