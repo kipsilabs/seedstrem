@@ -216,6 +216,53 @@ func TestProfileManifestsAndLiveEdits(t *testing.T) {
 	}
 }
 
+func TestPlayLinksIndependentOfProwlarrKey(t *testing.T) {
+	for _, tc := range []struct {
+		prefix string
+		cold   bool
+	}{{"", false}, {"es/", false}, {"es/", true}} {
+		t.Run(fmt.Sprintf("%splay/cold=%t", tc.prefix, tc.cold), func(t *testing.T) {
+			h := newHarness(t)
+			s := profileSettings(h)
+			s.Prowlarr.IndexerIDs = []int{1}
+			var hits atomic.Int32
+			s.Prowlarr.URL = profileProwlarr(t, func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				if r.URL.Query().Get("indexerIds") == "1" {
+					fmt.Fprintf(w, `[{"title":"ES","indexer":"idx1","magnetUrl":"%s","seeders":5}]`, testMagnet())
+				} else {
+					fmt.Fprint(w, "[]")
+				}
+			})
+			h.handler.settings = func() Settings { return s }
+			link := profileStreams(t, h, tc.prefix+"stream/movie/tt1375666.json")[0].URL
+			hits.Store(0)
+			if strings.Contains(link, "sig=") || !strings.Contains(link, "ixid=1") {
+				t.Error("expected a plain play link with indexer ID 1")
+			}
+			// A new handler simulates a restart between browsing and playback.
+			s.Prowlarr.APIKey = "second"
+			handler := h.handler
+			if tc.cold {
+				handler = New(handler.svc, meta.New(h.cinemeta.URL, ""), handler.settings, "test", nil)
+			}
+			req := httptest.NewRequest(http.MethodGet, link, nil)
+			w := httptest.NewRecorder()
+			http.StripPrefix("/stremio", handler.Router()).ServeHTTP(w, req)
+			if w.Code != http.StatusFound {
+				t.Fatalf("play after key change: %d", w.Code)
+			}
+			if (!tc.cold && hits.Load() != 0) || (tc.cold && hits.Load() != 1) {
+				t.Fatalf("unexpected searches at play: %d", hits.Load())
+			}
+			stored, err := h.db.TorrentByHash(t.Context(), testHash)
+			if err != nil || stored.IndexerID != 1 || stored.Indexer != "idx1" {
+				t.Fatalf("source = %s #%d, %v", stored.Indexer, stored.IndexerID, err)
+			}
+		})
+	}
+}
+
 func TestProfileSharedHashPlayback(t *testing.T) {
 	h := newHarness(t)
 	s := profileSettings(h)
