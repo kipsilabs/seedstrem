@@ -1,4 +1,4 @@
-# seedstrem configuration. Every key can be overridden with a
+# seedstrem configuration. Many settings can be overridden with a
 # SEEDSTREM_* environment variable (e.g. SEEDSTREM_QBITTORRENT_URL).
 server:
   listen: ":8080"
@@ -58,7 +58,7 @@ prowlarr:
   movie_categories: [2000]
   tv_categories: [5000]
   anime_categories: [5070]
-  # Restrict searches to specific Prowlarr indexer ids. Empty = search
+  # Indexers for the default Stremio add-on and RSS. Empty = search
   # every enabled indexer.
   indexer_ids: []
   # Global budget for a discovery search. Prowlarr is queried one indexer
@@ -85,6 +85,18 @@ addon:
   enable_movies: true
   enable_series: true
   enable_anime: false
+  # Optional additional installations, each with its own nonempty list
+  # of Prowlarr IDs. Keep the profile ID stable when changing its name or
+  # indexers. Manage these here or in Settings → Manifest profiles.
+  # With these examples, a download from indexer 1 plays immediately in
+  # ES while FR still searches 3 and 4. Both share the same storage.
+  # profiles:
+  #   - id: es  # /stremio/es/manifest.json
+  #     name: Seedstrem ES
+  #     indexer_ids: [1, 2]
+  #   - id: fr  # /stremio/fr/manifest.json
+  #     name: Seedstrem FR
+  #     indexer_ids: [3, 4]
 
 filters:
   # Drop/rank Prowlarr results before offering them as streams.

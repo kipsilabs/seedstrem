@@ -28,7 +28,7 @@ func TestFreshStreamItemCarriesIndexerTag(t *testing.T) {
 		Title: "The Matrix 1999 1080p BluRay", InfoHash: testHash,
 		MagnetURL: testMagnet(), Seeders: 42, Size: 8 << 30, Indexer: "Peerflix",
 	}
-	item := h.toStreamItem("http://x", movieQuery(), res, 0)
+	item := h.toStreamItem(Settings{ExternalURL: "http://x"}, movieQuery(), res, 0)
 	if !strings.Contains(item.Description, aioIndexerLinePrefix+" · Peerflix") {
 		t.Errorf("fresh stream should carry AIOStreams indexer tag, got description:\n%s", item.Description)
 	}
@@ -39,7 +39,7 @@ func TestFreshStreamItemWithoutIndexerOmitsSeparator(t *testing.T) {
 	res := prowlarr.Result{
 		Title: "The Matrix 1999 1080p", InfoHash: testHash, MagnetURL: testMagnet(), Seeders: 5,
 	}
-	item := h.toStreamItem("http://x", movieQuery(), res, 0)
+	item := h.toStreamItem(Settings{ExternalURL: "http://x"}, movieQuery(), res, 0)
 	if !strings.Contains(item.Description, aioIndexerLinePrefix) {
 		t.Errorf("expected seedstrem indexer tag, got:\n%s", item.Description)
 	}
@@ -62,7 +62,7 @@ func TestOwnedStreamItemTagReflectsProgress(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			h := &Handler{}
 			tor := store.Torrent{Name: "The Matrix 1999 1080p BluRay", Hash: testHash, Magnet: testMagnet()}
-			item := h.toOwnedStreamItem("http://x", movieQuery(), tor, tt.progress, 0)
+			item := h.toOwnedStreamItem(Settings{ExternalURL: "http://x"}, movieQuery(), tor, tt.progress, 0)
 			if !strings.Contains(item.Description, tt.want) {
 				t.Errorf("want tag %q, got description:\n%s", tt.want, item.Description)
 			}
@@ -76,7 +76,7 @@ func TestOwnedStreamItemTagReflectsProgress(t *testing.T) {
 func TestStreamItemKeepsTitleOnFirstLine(t *testing.T) {
 	h := &Handler{}
 	res := prowlarr.Result{Title: "The Matrix 1999 1080p BluRay", InfoHash: testHash, MagnetURL: testMagnet(), Seeders: 42, Size: 8 << 30, Indexer: "Peerflix"}
-	item := h.toStreamItem("http://x", movieQuery(), res, 0)
+	item := h.toStreamItem(Settings{ExternalURL: "http://x"}, movieQuery(), res, 0)
 	if first := strings.SplitN(item.Description, "\n", 2)[0]; first != res.Title {
 		t.Errorf("first description line = %q, want raw title %q", first, res.Title)
 	}
@@ -144,8 +144,8 @@ func TestStreamItemJSONHasNoTitleKey(t *testing.T) {
 	h := &Handler{}
 	res := prowlarr.Result{Title: "The Matrix 1999 1080p", InfoHash: testHash, MagnetURL: testMagnet(), Indexer: "Peerflix"}
 	items := []streamItem{
-		h.toStreamItem("http://x", movieQuery(), res, 0),
-		h.toOwnedStreamItem("http://x", movieQuery(), store.Torrent{Hash: testHash, Magnet: testMagnet()}, 1, 0),
+		h.toStreamItem(Settings{ExternalURL: "http://x"}, movieQuery(), res, 0),
+		h.toOwnedStreamItem(Settings{ExternalURL: "http://x"}, movieQuery(), store.Torrent{Hash: testHash, Magnet: testMagnet()}, 1, 0),
 	}
 	for _, item := range items {
 		raw, err := json.Marshal(item)
@@ -170,10 +170,10 @@ func TestStreamItemJSONHasNoTitleKey(t *testing.T) {
 func TestOwnedStreamItemShowsSize(t *testing.T) {
 	h := &Handler{}
 	tor := store.Torrent{Hash: testHash, Magnet: testMagnet(), Name: "The.Matrix.1999.2160p"}
-	if got := h.toOwnedStreamItem("http://x", movieQuery(), tor, 1, 20<<30).Description; !strings.Contains(got, "✅ downloaded  💾 20.00 GiB") {
+	if got := h.toOwnedStreamItem(Settings{ExternalURL: "http://x"}, movieQuery(), tor, 1, 20<<30).Description; !strings.Contains(got, "✅ downloaded  💾 20.00 GiB") {
 		t.Errorf("missing size in %q", got)
 	}
-	if got := h.toOwnedStreamItem("http://x", movieQuery(), tor, 1, 0).Description; strings.Contains(got, "💾") {
+	if got := h.toOwnedStreamItem(Settings{ExternalURL: "http://x"}, movieQuery(), tor, 1, 0).Description; strings.Contains(got, "💾") {
 		t.Errorf("unknown size should print nothing: %q", got)
 	}
 }

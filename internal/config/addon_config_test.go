@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -114,5 +115,50 @@ func TestSaveRoundTripAddon(t *testing.T) {
 	}
 	if !got.Addon.EnableAnime {
 		t.Error("anime toggle round-trip lost")
+	}
+}
+
+func TestValidateAddonProfiles(t *testing.T) {
+	valid := AddonProfile{ID: "es-2", Name: "Seedstrem ES", IndexerIDs: []int{1, 2}}
+	for _, tc := range []struct {
+		name    string
+		profile AddonProfile
+	}{
+		{"duplicate ID", valid},
+		{"missing name", AddonProfile{ID: "fr", Name: "  ", IndexerIDs: []int{3}}},
+		{"no indexers", AddonProfile{ID: "fr", Name: "FR"}},
+		{"zero", AddonProfile{ID: "fr", Name: "FR", IndexerIDs: []int{0}}},
+		{"negative", AddonProfile{ID: "fr", Name: "FR", IndexerIDs: []int{-1}}},
+		{"duplicate indexer", AddonProfile{ID: "fr", Name: "FR", IndexerIDs: []int{3, 3}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Default()
+			c.Addon.Profiles = []AddonProfile{valid, tc.profile}
+			if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "addon.profiles") {
+				t.Fatalf("validation error = %v", err)
+			}
+		})
+	}
+	for _, id := range []string{"", "..", "A", "a/b", "a%2fb", " x", "x?", "play", "stream", "manifest", "manifest.json", strings.Repeat("x", 65)} {
+		c := Default()
+		p := valid
+		p.ID = id
+		c.Addon.Profiles = []AddonProfile{p}
+		if err := c.Validate(); err == nil {
+			t.Errorf("accepted id %q", id)
+		}
+	}
+}
+
+func TestInvalidProfileIndexerYAML(t *testing.T) {
+	path := t.TempDir() + "/config.yaml"
+	for _, value := range []string{"1.5", "null", "2147483648"} {
+		body := "addon:\n  profiles:\n    - id: es\n      name: ES\n      indexer_ids: [2, " + value + "]\n"
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "indexer_ids") {
+			t.Errorf("loading %s: %v", value, err)
+		}
 	}
 }

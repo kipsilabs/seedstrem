@@ -7,6 +7,8 @@ import { PageHeader } from "../../components/PageHeader";
 import { Skeleton } from "../../components/Skeleton";
 import { SectionDef, SectionProps } from "./types";
 import { DownloadClient } from "./sections/DownloadClient";
+import { Profiles } from "./sections/Profiles";
+import { profileError } from "../../lib/profiles";
 import { Prowlarr } from "./sections/Prowlarr";
 import { ContentTypes } from "./sections/ContentTypes";
 import { Filters } from "./sections/Filters";
@@ -21,6 +23,7 @@ import { Streaming } from "./sections/Streaming";
 const SECTIONS: SectionDef[] = [
   { id: "download-client", label: "Download client", icon: "download", group: "Connections" },
   { id: "prowlarr", label: "Prowlarr", icon: "search", group: "Connections" },
+  { id: "profiles", label: "Manifest profiles", icon: "link", group: "Addon" },
   { id: "content-types", label: "Content types", icon: "play", group: "Addon" },
   { id: "filters", label: "Result filters", icon: "filter", group: "Addon" },
   { id: "metadata", label: "Metadata", icon: "film", group: "Addon", restart: true },
@@ -35,6 +38,7 @@ const SECTIONS: SectionDef[] = [
 const COMPONENTS: Record<string, ComponentType<SectionProps>> = {
   "download-client": DownloadClient,
   prowlarr: Prowlarr,
+  profiles: Profiles,
   "content-types": ContentTypes,
   filters: Filters,
   metadata: Metadata,
@@ -56,6 +60,7 @@ function blankSecrets(c: Config): Config {
   c.server.admin_password = "";
   c.prowlarr.api_key = "";
   c.meta.tmdb_api_key = "";
+  c.addon.profiles ??= [];
   // Configs predating indexer_ids arrive without it (JSON null).
   c.prowlarr.indexer_ids = c.prowlarr.indexer_ids ?? [];
   // Configs predating the rss.filters block arrive without it.
@@ -142,6 +147,14 @@ export function Settings() {
   async function save(e: FormEvent) {
     e.preventDefault();
     if (!config) return;
+    for (const i of config.addon.profiles.keys()) {
+      const error = profileError(config.addon.profiles, i);
+      if (error) {
+        setActive("profiles");
+        toast.error(`Profile ${i + 1} — ${error}`);
+        return;
+      }
+    }
     setSaving(true);
     try {
       const res = await api.putConfig(config);
@@ -185,7 +198,8 @@ export function Settings() {
 
       {/* Mobile section selector */}
       <select
-        className="select select-bordered md:hidden"
+        aria-label="Settings section"
+        className="select select-bordered lg:hidden"
         value={active}
         onChange={(e) => setActive(e.target.value)}
       >
@@ -199,7 +213,7 @@ export function Settings() {
 
       <form ref={formRef} onSubmit={save} className="flex gap-6">
         {/* Desktop sub-nav */}
-        <nav className="surface hidden w-56 shrink-0 self-start p-2 md:block">
+        <nav className="surface hidden w-56 shrink-0 self-start p-2 lg:block">
           {grouped.map(({ group, items }) => (
             <div key={group} className="mb-2">
               <div className="px-3 py-1.5 text-xs font-medium opacity-50">
@@ -240,7 +254,7 @@ export function Settings() {
           )}
           <ActiveSection config={config} update={update} />
 
-          <div className="sticky bottom-0 z-10 mt-4 flex items-center justify-between gap-3 rounded-box border border-base-content/10 bg-base-100/95 p-3 backdrop-blur">
+          <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-content/10 bg-base-100/95 p-3 backdrop-blur">
             <span className="text-sm">
               {dirty ? (
                 <span className="flex items-center gap-2 text-warning">

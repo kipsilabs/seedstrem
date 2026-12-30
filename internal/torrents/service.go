@@ -38,6 +38,10 @@ type Service struct {
 	settings func() Settings
 	logger   *slog.Logger
 
+	// Concurrent plays of the same hash can carry different tracker files.
+	// Serialize the lookup, download-client add and persistence for that hash.
+	adding sync.Map // infohash → chan struct{} closed when the add finishes
+
 	// prioAsserted / kickAsserted track (unix seconds) when streaming
 	// priorities were last re-asserted / force-kicked per hash, so repeat
 	// play resolves and heartbeat stall detection don't hammer
@@ -100,6 +104,21 @@ func (s *Service) EnsureAdded(ctx context.Context, magnet string, torrentFile []
 		return store.Torrent{}, fmt.Errorf("parse magnet: %w", err)
 	}
 
+	done := make(chan struct{})
+	for {
+		pending, loaded := s.adding.LoadOrStore(hash, done)
+		if !loaded {
+			break
+		}
+		select {
+		case <-pending.(chan struct{}):
+		case <-ctx.Done():
+			return store.Torrent{}, ctx.Err()
+		}
+	}
+	defer close(done)
+	defer s.adding.Delete(hash)
+
 	if existing, err := s.store.TorrentByHash(ctx, hash); err == nil {
 		s.logger.Debug("torrents: reusing existing torrent", "hash", hash, "id", existing.ID)
 		// Backfill the content identity if this torrent was first added
@@ -116,7 +135,9 @@ func (s *Service) EnsureAdded(ctx context.Context, magnet string, torrentFile []
 		// first attribution wins, so re-playing the same release found
 		// through a different indexer cannot silently change how long
 		// cleanup keeps it seeding.
-		if existing.Indexer == "" && sel.Indexer != "" {
+		// Never infer a missing numeric source from a second sighting of
+		// the hash. It may have come from an entirely different tracker.
+		if existing.Indexer == "" && sel.Indexer != "" && existing.IndexerID == sel.IndexerID {
 			if err := s.store.SetTorrentIndexer(ctx, existing.ID, sel.Indexer); err != nil {
 				s.logger.Warn("torrents: backfill indexer", "id", existing.ID, "error", err)
 			} else {
@@ -169,6 +190,7 @@ func (s *Service) EnsureAdded(ctx context.Context, magnet string, torrentFile []
 		Season:        sel.Season,
 		Episode:       sel.Episode,
 		Indexer:       sel.Indexer,
+		IndexerID:     sel.IndexerID,
 		UserAgent:     sel.UserAgent,
 	}
 	if err := s.store.InsertTorrent(ctx, tor); err != nil {

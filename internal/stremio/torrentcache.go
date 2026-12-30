@@ -15,16 +15,14 @@ const torrentFileCacheTTL = 30 * time.Minute
 const torrentFileCacheMax = 512
 
 type torrentFileEntry struct {
-	raw []byte
-	at  time.Time
+	indexerID int
+	raw       []byte
+	at        time.Time
 }
 
-// torrentFileCache is a small, bounded, TTL cache mapping a torrent
-// infohash to its raw .torrent bytes. It bridges the stateless
-// stream→play flow: the .torrent fetched while building the stream list
-// (see prowlarr magnet-less resolution) is stashed here so the play
-// handler can add it directly to qBittorrent instead of a metadata-less
-// magnet. Misses are harmless — the play flow falls back to the magnet.
+// torrentFileCache remembers the source and optional .torrent for each
+// release between browse and play. On a miss the magnet still works, but
+// an unknown source must not suppress a profile's next search.
 type torrentFileCache struct {
 	mu      sync.Mutex
 	entries map[string]torrentFileEntry
@@ -38,9 +36,8 @@ func newTorrentFileCache() *torrentFileCache {
 	}
 }
 
-// put stores raw bytes for hash. No-op for an empty hash or nil bytes.
-func (c *torrentFileCache) put(hash string, raw []byte) {
-	if hash == "" || len(raw) == 0 {
+func (c *torrentFileCache) put(key string, indexerID int, raw []byte) {
+	if key == "" || indexerID <= 0 && len(raw) == 0 {
 		return
 	}
 	c.mu.Lock()
@@ -49,23 +46,21 @@ func (c *torrentFileCache) put(hash string, raw []byte) {
 	if len(c.entries) >= torrentFileCacheMax {
 		c.evictOldestLocked()
 	}
-	c.entries[hash] = torrentFileEntry{raw: raw, at: c.now()}
+	c.entries[key] = torrentFileEntry{indexerID: indexerID, raw: raw, at: c.now()}
 }
 
-// get returns the cached bytes for hash, or nil if absent/expired. The
-// entry is left in place so a retried resolve still finds it.
-func (c *torrentFileCache) get(hash string) []byte {
+func (c *torrentFileCache) get(key string) torrentFileEntry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	e, ok := c.entries[hash]
+	e, ok := c.entries[key]
 	if !ok {
-		return nil
+		return torrentFileEntry{}
 	}
 	if c.now().Sub(e.at) > torrentFileCacheTTL {
-		delete(c.entries, hash)
-		return nil
+		delete(c.entries, key)
+		return torrentFileEntry{}
 	}
-	return e.raw
+	return e
 }
 
 func (c *torrentFileCache) evictExpiredLocked() {
@@ -77,14 +72,14 @@ func (c *torrentFileCache) evictExpiredLocked() {
 }
 
 func (c *torrentFileCache) evictOldestLocked() {
-	var oldestHash string
+	var oldestKey string
 	var oldestAt time.Time
 	for h, e := range c.entries {
-		if oldestHash == "" || e.at.Before(oldestAt) {
-			oldestHash, oldestAt = h, e.at
+		if oldestKey == "" || e.at.Before(oldestAt) {
+			oldestKey, oldestAt = h, e.at
 		}
 	}
-	if oldestHash != "" {
-		delete(c.entries, oldestHash)
+	if oldestKey != "" {
+		delete(c.entries, oldestKey)
 	}
 }

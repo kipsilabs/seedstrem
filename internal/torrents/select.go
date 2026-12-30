@@ -33,6 +33,7 @@ type Selector struct {
 	Source     string
 	ContentRef string
 	Indexer    string
+	IndexerID  int // stable source for matching downloads to profiles
 	// UserAgent records the caller that initiated the add, not subsequent plays.
 	UserAgent string
 }

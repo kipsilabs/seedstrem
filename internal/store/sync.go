@@ -22,7 +22,7 @@ func (s *Store) ApplyTorrentSync(ctx context.Context, snapshots []TorrentSnapsho
 	for _, snapshot := range snapshots {
 		t := snapshot.Torrent
 		if snapshot.New {
-			_, err = tx.ExecContext(ctx, `INSERT INTO torrents (`+torrentCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, t.ID, t.Hash, t.Name, t.Phase, t.AddedAt, t.Magnet, t.Error, t.ContentSource, t.ContentRef, t.Season, t.Episode, t.Indexer, t.Origin, t.UserAgent)
+			_, err = tx.ExecContext(ctx, `INSERT INTO torrents (`+torrentCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, t.ID, t.Hash, t.Name, t.Phase, t.AddedAt, t.Magnet, t.Error, t.ContentSource, t.ContentRef, t.Season, t.Episode, t.Indexer, t.Origin, t.UserAgent, t.IndexerID)
 		} else {
 			res, updateErr := tx.ExecContext(ctx, `UPDATE torrents SET name = ?, phase = ?, added_at = ?, error = ? WHERE id = ?`, t.Name, t.Phase, t.AddedAt, t.Error, t.ID)
 			err = updateErr
